@@ -1,0 +1,60 @@
+# Baut Sandfall mit dem FreeGEOS-SDK (bluewaysw/pcgeos, CI-latest) und
+# Open Watcom 2 (Snapshot 2020-12-01) unter Linux und prueft vorher die
+# Spiellogik mit gcc.
+name: Bauen
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Spiellogik pruefen (gcc)
+        run: make -C test
+
+      - name: Open Watcom und FreeGEOS-SDK holen
+        run: |
+          mkdir -p $HOME/watcom
+          curl -sSL https://github.com/open-watcom/open-watcom-v2/releases/download/2020-12-01-Build/ow-snapshot.tar.gz | tar xz -C $HOME/watcom
+          git clone --depth 1 https://github.com/bluewaysw/pcgeos.git $HOME/pcgeos
+          curl -sSL -o $HOME/sdk.zip https://github.com/bluewaysw/pcgeos/releases/download/CI-latest/pcgeos-sdk.zip
+          mkdir -p $HOME/sdk && unzip -q $HOME/sdk.zip -d $HOME/sdk
+          cp -rn $HOME/sdk/Installed/Include $HOME/sdk/Installed/Library $HOME/sdk/Installed/Driver $HOME/pcgeos/Installed/
+
+      - name: Umgebung setzen
+        run: |
+          echo "WATCOM=$HOME/watcom" >> $GITHUB_ENV
+          echo "INCLUDE=$HOME/watcom/lh" >> $GITHUB_ENV
+          echo "ROOT_DIR=$HOME/pcgeos" >> $GITHUB_ENV
+          echo "LOCAL_ROOT=$HOME/pcgeos/Local" >> $GITHUB_ENV
+          echo "$HOME/pcgeos/bin" >> $GITHUB_PATH
+          echo "$HOME/watcom/binl64" >> $GITHUB_PATH
+
+      - name: SDK-Werkzeuge bauen (pmake, goc, glue ...)
+        run: |
+          cd $ROOT_DIR/Tools/pmake/pmake && wmake install
+          cd $ROOT_DIR/Installed/Tools && pmake install
+
+      - name: Sandfall bauen
+        run: |
+          mkdir -p $LOCAL_ROOT/Appl
+          cp -r Sandfall $LOCAL_ROOT/Appl/Sandfall
+          cd $LOCAL_ROOT/Appl/Sandfall
+          mkmf
+          pmake depend
+          pmake sandfallec.geo | tee build-ec.log
+          pmake sandfall.geo | tee build-nc.log
+          grep -h "warnings" build-ec.log build-nc.log
+          ls -la *.geo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sandfall-geo
+          path: |
+            ${{ env.LOCAL_ROOT }}/Appl/Sandfall/sandfall.geo
+            ${{ env.LOCAL_ROOT }}/Appl/Sandfall/sandfallec.geo

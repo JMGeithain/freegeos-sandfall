@@ -1,0 +1,48 @@
+Sandfall - Vorschlag fuer die Hilfe (in GeoWrite setzen, Kontext "TOC",
+Hilfedatei "Sandfall Hilfe")
+======================================================================
+
+Sandfall
+Formen aus Sand fallen auf bunte Sandberge - wie die Sand-Block-Spiele
+auf dem iPhone. Bring eine Farbe von Wand zu Wand, dann verschwindet sie!
+
+Ziel
+Rechts liegen drei Formen, jede aus Sand einer Farbe. Lass sie nacheinander
+ins Feld fallen. Reicht eine Farbe ohne Unterbrechung von der linken bis
+zur rechten Wand, verschwindet aller zusammenhaengende Sand dieser Farbe.
+Die Koerner muessen sich beruehren, auch schraeg ueber Eck. Bleibt nach
+einem Wurf Sand ueber der roten Linie liegen, ist das Spiel vorbei.
+
+Der Sand
+Jedes Korn faellt gerade nach unten. Ist darunter schon Sand, rutscht es
+schraeg nach links oder rechts unten, wenn dort Platz ist. So entstehen
+Sandberge. Was nach dem Abraeumen ueber einer Luecke liegt, rutscht nach -
+und kann gleich die naechste Farbe von Wand zu Wand bringen (Kette).
+
+Punkte
+  6 Punkte je Block einer Form
+  1 Punkt je verschwundenem Korn, mal der Runde der Kette
+Ab 10 000 Punkten (Stufe 2) kommt Orange als fuenfte Farbe dazu, ab
+30 000 Punkten Lila als sechste. Der Rekord bleibt gespeichert.
+
+Tipp
+Lege Formen gleicher Farbe nebeneinander in eine Hoehe und lass schmale
+Formen in die Taeler rutschen. Ein Band, das fast von Wand zu Wand reicht,
+schliesst oft schon eine kleine Form.
+
+Steuerung
+  Form anklicken, ziehen, loslassen   Form waehlen und fallen lassen
+  Loslassen ueber der Ablage          abbrechen, Form bleibt gewaehlt
+  1, 2, 3                             Form waehlen
+  Pfeil links / rechts                Form verschieben
+  Pfeil hoch                          naechste Form
+  Leertaste, Eingabe, Pfeil runter    fallen lassen
+  N oder F2                           neues Spiel
+  F11                                 Vollbild ein/aus
+  F1                                  diese Hilfe
+
+Optionen
+  Vollbild ein/aus    Fenster bildschirmfuellend; das Feld waechst mit
+  Ton an              Klaenge beim Fallen, Abraeumen und Spielende
+  16 Farben           fuer VGA-Treiber mit 16 Farben
+  Echtfarben (RGB)    feine Sprenkel im Sand (ab 256 Farben)

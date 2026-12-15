@@ -1,0 +1,109 @@
+# Sandfall für FreeGEOS
+
+Sand-Block-Spiel nach dem Vorbild der Sand-Block-Spiele am iPhone – die
+FreeGEOS-Fassung von [Sandfall 1.0 für GeoWorks 1](https://github.com/JMGeithain/geoworks-1-sandfall),
+mit denselben Regeln. Formen aus einfarbigem Sand fallen auf bunte
+Sandberge. Reicht eine Farbe ohne Unterbrechung von Wand zu Wand,
+verschwindet sie. Bleibt Sand über der roten Linie liegen, ist das Spiel
+vorbei.
+
+![Sandfall maximiert in FreeGEOS, 800 × 600, 64K Farben](bilder/freegeos.png)
+
+*Bildschirmfotos aus FreeGEOS (Ensemble, Build 1728) in DOSBox.*
+
+## Installation
+
+`fertig/sandfall.geo` (oder `sandfallec.geo`, die Fehlerprüf-Version) in
+den Ordner `WORLD` der FreeGEOS-Installation kopieren, FreeGEOS starten und
+„Sandfall“ öffnen.
+
+## Spielregeln
+
+* Rechts liegen drei Formen aus Sand, jede in einer Farbe. Man lässt sie
+  nacheinander auf das Spielfeld fallen; nach drei Würfen gibt es drei neue.
+* Jedes Sandkorn fällt gerade nach unten; ist darunter besetzt, rutscht es
+  schräg nach unten links oder rechts, wenn dort frei ist. So entstehen
+  Sandberge.
+* Reicht eine Farbe ohne Unterbrechung von der linken bis zur rechten Wand,
+  verschwindet der ganze zusammenhängende Sand dieser Farbe. Die Körner
+  müssen sich berühren, auch schräg über Eck. Die Körner blinken dreimal
+  weiß, dann rutscht der Sand darüber nach und kann eine **Kette** auslösen.
+* Bleibt nach einem Wurf Sand über der roten Linie liegen, ist das Spiel
+  vorbei.
+
+Punkte: 6 je Block einer Form, 1 je verschwundenem Korn mal der Runde der
+Kette. Ab 10 000 Punkten (Stufe 2) kommt Orange als fünfte Farbe hinzu, ab
+30 000 Lila als sechste. Der Rekord wird in der GEOS.INI gemerkt
+(`[Sandfall] Rekord`).
+
+## Bedienung
+
+| Eingabe | Wirkung |
+|---|---|
+| Klick auf eine Form rechts / **1 2 3** | Form wählen (erscheint über dem Feld) |
+| Ziehen mit gedrückter Maustaste, loslassen | Form folgt der Maus und fällt beim Loslassen |
+| Klick ins Feld, ziehen, loslassen | dasselbe mit der gewählten Form |
+| Loslassen über der Ablage rechts | abbrechen, die Form bleibt gewählt |
+| Pfeil links / rechts | Form verschieben |
+| Leertaste, Eingabe, Pfeil runter | fallen lassen |
+| Pfeil hoch | nächste Form |
+| **N**, F2 | neues Spiel |
+| F11 | Vollbild ein/aus |
+| F1 | Hilfe |
+
+## Menüs
+
+* **Spiel** – Neues Spiel, Info über Sandfall, Beende Sandfall (F3).
+  Das Spiel-Menü ist zugleich das Datei-Menü, wie bei BlockOut.
+* **Optionen** – Vollbild ein/aus, Ton an, 16 Farben / Echtfarben (RGB).
+  Bei 16-Farben-Treibern wird automatisch „16 Farben“ gewählt; in
+  Echtfarben haben die Körner feine dunkle Sprenkel.
+
+Ton, Farbwahl und Vollbild werden in der GEOS.INI gemerkt.
+
+![16 Farben](bilder/16farben.png)
+
+## Bildschirmfüllend
+
+Das Fenster lässt sich frei vergrößern und maximieren (F11). Korngröße,
+Feld und Ablage richten sich nach der Fenstergröße: bei 640 × 480 sind die
+Körner 4 Punkte groß, bei 800 × 600 5 bis 6, auf größeren Bildschirmen
+entsprechend mehr. Beim ersten Start nimmt das Fenster drei Viertel des
+Bildschirms ein.
+
+![Spiel vorbei](bilder/spielende.png)
+
+## Aufbau
+
+| Datei | Inhalt |
+|---|---|
+| `Sandfall/sandfall.goc` | Oberfläche, Aufteilung, Zeichnen, Ablauf eines Wurfs (Timer), Klänge |
+| `Sandfall/slogic.h` | Spiellogik in reinem C (Formen, Sandregel, Abräumen, Punkte) |
+| `Sandfall/sicon.goh` | Programmsymbol – erzeugt mit `tools/make_icon.py` |
+| `Sandfall/slogo.goh` | Logo im Info-Fenster |
+| `test/test.c` | Prüfstand für die Spiellogik (gcc) |
+| `hilfe/HILFE-VORSCHLAG.TXT` | Text für die Hilfe (in GeoWrite setzen, Kontext „TOC“) |
+
+Das Feld hat 60 × 80 Sandkörner, eine Form besteht aus Blöcken von 6 × 6
+Körnern, die rote Linie liegt unter Zeile 20 – alles wie in der
+GeoWorks-1-Fassung. Gezeichnet werden je Bild nur die Körner, die sich
+geändert haben, gleichfarbige Nachbarn einer Zeile als ein Rechteck.
+
+Der Prüfstand lässt den Sand auf 200 zufälligen Feldern fallen (keine
+Körner verloren, Sand liegt stabil), vergleicht das Abräumen mit einer
+einfachen Vergleichsrechnung und spielt 300 ganze Spiele bis zum Ende:
+
+```
+make -C test
+```
+
+### Bauen
+
+Wie GeoSand, BlockOut und Klavier mit dem FreeGEOS-SDK und Open Watcom –
+siehe `.github/workflows/bauen.yml`. Alle Texte und die Farbtabelle liegen
+in der Ressource `StringsUI` – im ResEdit übersetzbar.
+
+Kennung `SFAL`, Hersteller-ID 16506.
+
+---
+2026 © by Möllerjaner – Johannes Möller, Syhra · Apache-2.0

@@ -1,0 +1,1521 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Sandfall 1.0 fuer FreeGEOS
+ *  DATEI:     sandfall.goc
+ *
+ *  Sand-Block-Spiel nach dem Vorbild der Sand-Block-Spiele am iPhone,
+ *  die FreeGEOS-Fassung von Sandfall 1.0 fuer GeoWorks 1: Formen aus
+ *  einfarbigem Sand fallen auf bunte Sandberge. Reicht eine Farbe ohne
+ *  Unterbrechung von Wand zu Wand, verschwindet sie. Bleibt Sand ueber
+ *  der roten Linie liegen, ist das Spiel vorbei.
+ *
+ *  Das Fenster laesst sich vergroessern und maximieren (auch per F11);
+ *  Korngroesse, Feld und Ablage richten sich nach der Fenstergroesse.
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+/* So liest sich diese Datei:
+ * 1. Konstanten, Klassen und Nachrichten (MSG_SF_...).
+ * 2. Ressourcen: Anwendung, Symbol/Logo, Texte und die Oberflaeche aus
+ *    Menues, Ansicht (SFView), Inhalt (SFContent) und dem einen
+ *    Spielfeld-Objekt (SFField), das alles selbst zeichnet.
+ * 3. Globaler Zustand, Klaenge und Start/Ende des Prozesses.
+ * 4. Aufteilung (Layout) und Zeichnen: Farben, Koerner, Ablage, Tafel.
+ * 5. Ablauf und Spielfeld-Methoden: Wurf, Timer, Tasten, Maus, Menues.
+ * Die reine Spiellogik (Formen, Sand fallen lassen, Abraeumen) steht
+ * in slogic.h; diese Datei ist die GEOS-Huelle darum: Fenster,
+ * Eingaben, Bild und Ton. Ein Wurf laeuft ueber den Timer
+ * (MSG_SF_TICK): Sand fallen lassen, bis er ruht, abzuraeumende
+ * Flecken blinken lassen und entfernen, wieder fallen lassen (Kette).
+ * Koordinaten sind Punkte in der Ansicht, Ursprung links oben.
+ */
+/* @include liest GOC-Definitionen (Klassen/Objekte) ein, #include
+ * normale C-Kopfdateien: Timer, Zeichenketten, Eingabe-Konstanten,
+ * GEOS.INI und Klang. helpCC bringt die Hilfe-Anbindung mit. */
+@include <stdapp.goh>
+@include <Objects/helpCC.goh>
+#include <timer.h>
+#include <string.h>
+#include <input.h>
+#include <initfile.h>
+#include <sound.h>
+
+/***********************************************************************
+ *              Konstanten
+ ***********************************************************************/
+
+/* Name der Hilfedatei und Abschnitt in der GEOS.INI, in dem Rekord,
+ * Ton, Farbwahl und Vollbild ueber den Programmstart hinaus gemerkt
+ * werden. */
+#define HELP_FILE   "Sandfall Hilfe"
+#define INI_CAT     "Sandfall"
+
+/* Farbmodus, zugleich Kennung der beiden Optionen-Eintraege unten:
+ * COL_16 = nur die 16 Standardfarben, COL_RGB = Echtfarben mit feiner
+ * Schattierung der Koerner. */
+#define COL_16      0
+#define COL_RGB     1
+
+/* Phase eines Wurfs. PH_IDLE: es wird auf den Spieler gewartet. PH_FALL:
+ * der Sand rutscht, je Timer-Schlag zwei Schritte. PH_FLASH: die
+ * abzuraeumenden Koerner blinken dreimal weiss. Nur in PH_IDLE nimmt
+ * das Spiel Maus und Tasten fuer Formen an. */
+#define PH_IDLE     0
+#define PH_FALL     1
+#define PH_FLASH    2
+
+/* Blinken: so viele Timer-Schlaege (1/60 s) weiss bzw. normal, und wie
+ * oft. Wie in der GeoWorks-1-Fassung. */
+#define FLASH_ON    7
+#define FLASH_OFF   5
+#define FLASH_N     3
+
+/* Nummern der Klaenge; zugleich Indizes in sndTab und hSnd. */
+#define SND_DROP    0           /* Form faellt */
+#define SND_CLEAR   1           /* Farbe von Wand zu Wand */
+#define SND_OVER    2           /* Spiel vorbei */
+#define SND_RECORD  3           /* Spiel vorbei mit neuem Rekord */
+#define NUM_SND     4
+
+/* slogic.h bringt die Spiellogik samt ihren Daten mit: gGrid (liegender
+ * Sand), gOvl (gewaehlte Form ueber der Linie), die Ablage tShape/
+ * tColor/tUsed, gSel/gPcol, Punkte gScore/gBest/gGain, gStufe/gNcol,
+ * gOver, gChain und die Funktionen NewGame, ChooseSlot, NextSlot,
+ * SetPcol, CenterOn, DropPiece, SandStep, FindClears, RemoveMarked,
+ * FinishDrop sowie Konstanten wie GW/GH/BS/RL/NSLOT. */
+#include "slogic.h"
+
+/* Aufteilung des Fensters, alles in Punkten:
+ * MARG ist der Rand um alles, FR die Breite des dunklen Rahmens um das
+ * Feld, PW die Breite der Tafel rechts (Titel, Punkte, Ablage,
+ * Hinweise). SLOT_Y ist der Abstand der Ablage vom oberen Tafelrand,
+ * SGAP der Abstand zwischen den drei Ablageplaetzen, HINT_H der Platz
+ * fuer die Hinweiszeilen darunter, HINT_LH die Zeilenhoehe dort. Die
+ * Korngroesse selbst rechnet Layout() aus der Fenstergroesse. */
+#define MARG        8
+#define FR          3
+#define PW          200
+#define SLOT_Y      104
+#define SGAP        6
+#define HINT_H      66
+#define HINT_LH     14
+
+/* Anfangsgroesse der Ansicht: drei Viertel des Bildschirms (siehe
+ * SFView); VIEW_W0/VIEW_H0 gelten nur, bis die wirkliche Groesse
+ * bekannt ist. Bei 640 x 480 ist ein Korn dann 4 Punkte gross, bei
+ * 800 x 600 5 Punkte; maximiert entsprechend mehr. Kleiner als
+ * VIEW_WMIN x VIEW_HMIN laesst sich das Fenster nicht machen. */
+#define VIEW_W0     600
+#define VIEW_H0     450
+#define VIEW_WMIN   400
+#define VIEW_HMIN   240
+
+/* Logische Farben: Indizes in die Farbtabelle ColTab (StringsUI).
+ * 0..15 sind Zellwerte (0 = leeres Feld, 1..6 Sandfarben, 7 weiss zum
+ * Blinken, 9..14 die dunklen Koerner, 8 und 15 nur Fuellung), ab
+ * CL_WOOD kommen die Farben der Oberflaeche. Gezeichnet wird immer
+ * ueber diese Nummern, damit 16-Farben- und Echtfarben-Modus denselben
+ * Zeichen-Code nutzen. */
+#define CL_BOARD    0
+#define CL_WOOD     16          /* Hintergrund (Holz) */
+#define CL_FRAME    17          /* Rahmen ums Feld */
+#define CL_LINE     18          /* rote Linie */
+#define CL_SLOT     19          /* Ablageplatz */
+#define CL_SEL      20          /* gewaehlter Ablageplatz */
+#define CL_WHITE    21          /* Rand um den gewaehlten Platz */
+#define CL_TITLE    22          /* Titel und "Spiel vorbei" */
+#define CL_TEXT     23          /* Schrift */
+#define NUM_CL      24
+
+/***********************************************************************
+ *              Klassen
+ ***********************************************************************/
+
+/* Die drei eigenen Klassen. @class nennt Klasse und Oberklasse,
+ * @message deklariert eine eigene Nachricht. SFProcessClass ist der
+ * Programmprozess (Start, Ende, Ton), SFContentClass der Inhalt der
+ * Ansicht (Tastatur, Fenstergroesse) und SFFieldClass das Spielfeld
+ * (Zeichnen, Timer, Maus). Nachrichten mit GEN_..._APPLY_MSG in
+ * Klammern bekommen ihre Parameter von der Oberflaeche: beim Ton-
+ * Schalter selectedBooleans, bei der Farbliste die Kennung selection. */
+@class SFProcessClass, GenProcessClass;
+    @message void MSG_SF_SOUND(word snd);
+    @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_SF_SET_SOUND;
+@endc;
+
+@class SFContentClass, VisContentClass;
+    @message void MSG_SF_REDRAW();
+@endc;
+
+@class SFFieldClass, VisClass;
+    @message void MSG_SF_TICK();
+    @message void MSG_SF_KEY(word character, word flags, word state);
+    @message void MSG_SF_NEW_GAME();
+    @message void MSG_SF_FULLSCREEN();
+    @message void MSG_SF_GRAB();
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SF_SET_COLORS;
+@endc;
+
+/* Klassendeklarationen fuer den Compiler; der Prozess wird nie
+ * gespeichert (neverSaved), Inhalt und Spielfeld normal. */
+@classdecl SFProcessClass, neverSaved;
+@classdecl SFContentClass;
+@classdecl SFFieldClass;
+
+/***********************************************************************
+ *              Anwendung, Programmsymbol, Texte
+ ***********************************************************************/
+
+/* AppResource: das Anwendungsobjekt mit dem Namen und den Symbolen
+ * in vier Groessen, dem Hauptfenster als Kind, der Anmeldung fuer
+ * Fenster-Nachrichten (gcnList) und dem Namen der Hilfedatei. */
+@start AppResource;
+
+@object GenApplicationClass SFApp = {
+    GI_visMoniker = list { @SFTextMoniker, @SFLargeIconMoniker,
+                           @SFSmallIconMoniker, @SFTinyIconMoniker,
+                           @SFMiniIconMoniker };
+    GI_comp = @SFPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @SFPrimary;
+    ATTR_GEN_HELP_FILE = HELP_FILE;
+}
+
+@visMoniker SFTextMoniker = "Sandfall";
+
+@end AppResource;
+
+/* Symbol (sicon.goh, erzeugt von tools/make_icon.py) und Logo fuer das
+ * Info-Fenster (slogo.goh) als Daten-Ressource. */
+@start ICONRESOURCE, data;
+@include "sicon.goh"
+@include "slogo.goh"
+@end ICONRESOURCE;
+
+/* Alle Texte der Spielflaeche und die Farbtabelle als eigene Daten-
+ * Ressource - im ResEdit uebersetzbar. Der Block wird beim Start mit
+ * MemLock festgehalten, damit STR(...) jederzeit darauf zeigen kann.
+ * Umlaute oktal im GEOS-Zeichensatz (\237 = ue, \212 = ae, \232 = oe),
+ * weil goc nach \x9f auch folgende Hex-Ziffern lesen wuerde.
+ * Hinweise: Zeilen durch | getrennt (siehe Field). */
+@start StringsUI, data;
+
+@chunk char StrTitle[]      = "Sandfall";
+@chunk char StrScore[]      = "Punkte: ";
+@chunk char StrBest[]       = "Rekord: ";
+@chunk char StrStufe[]      = "Stufe ";
+@chunk char StrColours[]    = " Farben";
+@chunk char StrGain[]       = "Zuletzt: +";
+@chunk char StrChain[]      = "  Kette x";
+@chunk char StrOver[]       = "Spiel vorbei!";
+@chunk char StrNewBest[]    = "Neuer Rekord!";
+@chunk char StrHints[]      = "Form anklicken oder 1 2 3, aufs|"
+                              "Feld ziehen (oder Pfeiltasten)|"
+                              "und loslassen (oder Leertaste).|"
+                              "Eine Farbe von Wand zu Wand weg!";
+@chunk char StrHintsOver[]  = "Sand \237ber der roten Linie.|"
+                              "Klick oder Leertaste: neues Spiel";
+
+/* Farbtabelle: je logischer Farbe 4 Byte - Index fuer den 16-Farben-
+ * Modus und R/G/B fuer Echtfarben (Werte der GeoWorks-1-Fassung).
+ * Zugriff ueber CT(farbe, k) mit k = 0 (Index) bzw. 1..3 (R, G, B). */
+@chunk byte ColTab[] = {
+     0,  32,  12,   6,      /*  0 Feld (leer) */
+    12, 214,  40,  36,      /*  1 rot */
+    10,  72, 186,  52,      /*  2 gruen */
+     9,  36,  84, 226,      /*  3 blau */
+    14, 226, 214,  24,      /*  4 gelb */
+     6, 244, 142,  24,      /*  5 orange */
+    13, 164,  70, 206,      /*  6 lila */
+    15, 255, 255, 255,      /*  7 weiss (Blinken) */
+     0,  32,  12,   6,      /*  8 (Feld) */
+    12, 168,  26,  24,      /*  9 rot dunkel */
+    10,  50, 148,  36,      /* 10 gruen dunkel */
+     9,  24,  58, 178,      /* 11 blau dunkel */
+    14, 186, 174,  12,      /* 12 gelb dunkel */
+     6, 200, 106,  12,      /* 13 orange dunkel */
+    13, 124,  46, 164,      /* 14 lila dunkel */
+    15, 255, 255, 255,      /* 15 (weiss) */
+     6, 168, 108,  58,      /* 16 Holz */
+     8,  92,  52,  26,      /* 17 Rahmen */
+    12, 236,  20,  20,      /* 18 rote Linie */
+     8, 142,  88,  44,      /* 19 Ablageplatz */
+     7, 206, 152,  96,      /* 20 gewaehlter Platz */
+    15, 255, 255, 255,      /* 21 weiss */
+    14, 255, 236,  80,      /* 22 Titel gelb */
+    15, 255, 255, 255       /* 23 Schrift */
+};
+
+@end StringsUI;
+
+/***********************************************************************
+ *              Oberflaeche
+ ***********************************************************************/
+
+/* Das Hauptfenster: in der Groesse aenderbar und maximierbar, mittig
+ * geoeffnet, mit Spiel- und Optionen-Menue, der Spielfeld-Ansicht und
+ * dem Info-Fenster als Kindern. GA_KBD_SEARCH_PATH laesst Tastatur-
+ * Nachrichten hier entlang zum Spielfeld laufen; der Hilfe-Kontext TOC
+ * ist das Inhaltsverzeichnis der Hilfe (F1). */
+@start Interface;
+
+@object GenPrimaryClass SFPrimary = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @SFGameMenu, @SFOptMenu, @SFView, @SFAboutDialog;
+    HINT_SIZE_WINDOW_AS_DESIRED;
+    HINT_CENTER_WINDOW;
+    ATTR_GEN_HELP_CONTEXT = "TOC";
+}
+
+/* ---------- Spiel ----------
+ * Das Spiel-Menue ist zugleich das Datei-Menue (GIGT_FILE_MENU), wie
+ * bei BlockOut: die UI haengt "Beende Sandfall" (F3) selbst unten an.
+ * Die beiden Untergruppen trennen die Eintraege mit einem Strich. */
+@object GenInteractionClass SFGameMenu = {
+    GI_visMoniker = 'S', "Spiel";
+    GI_comp = @SFPlayGroup, @SFInfoGroup;
+    GII_visibility = GIV_POPUP;
+    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
+}
+
+@object GenInteractionClass SFPlayGroup = {
+    GI_comp = @SFNewTrigger;
+    GII_visibility = GIV_SUB_GROUP;
+}
+
+/* Neues Spiel: die Nachricht MSG_SF_NEW_GAME geht ans Spielfeld. Das
+ * Zeichen vor dem Text ist der unterstrichene Menuebuchstabe. */
+@object GenTriggerClass SFNewTrigger = {
+    GI_visMoniker = 'N', "Neues Spiel (N)";
+    GTI_destination = @SFField;
+    GTI_actionMsg = MSG_SF_NEW_GAME;
+}
+
+@object GenInteractionClass SFInfoGroup = {
+    GI_comp = @SFInfoTrigger;
+    GII_visibility = GIV_SUB_GROUP;
+}
+
+/* Info-Eintrag: oeffnet das Info-Fenster (MSG_GEN_INTERACTION_INITIATE). */
+@object GenTriggerClass SFInfoTrigger = {
+    GI_visMoniker = 'I', "Info \237ber Sandfall";
+    GTI_destination = @SFAboutDialog;
+    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* Info-Fenster wie bei GeoMoorhuhn lite, Rechner, Metronom, GeoSand und
+ * BlockOut: modal (GIA_MODAL sperrt das Hauptfenster), nur ueber den
+ * Menue-Eintrag zu oeffnen (GIA_NOT_USER_INITIATABLE), Textzeilen und
+ * Logo als Glyphen, OK als Standard-Knopf, der das Fenster schliesst. */
+@object GenInteractionClass SFAboutDialog = {
+    GI_visMoniker = "Info \237ber Sandfall";
+    GI_comp = @SFAboutLine1, @SFAboutLine2, @SFAboutLogoGlyph,
+              @SFAboutLine4, @SFAboutLine5, @SFAboutOK;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+    /* breit genug fuer den ganzen Titel "Info ueber Sandfall" */
+    HINT_MINIMUM_SIZE = { SST_PIXELS | 220, 0, 0 };
+}
+@object GenGlyphClass SFAboutLine1 = { GI_visMoniker = "Sandfall"; }
+@object GenGlyphClass SFAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass SFAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
+@object GenGlyphClass SFAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
+@object GenGlyphClass SFAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
+@object GenTriggerClass SFAboutOK = {
+    GI_visMoniker = @VMO_CANCEL, "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+/* ---------- Optionen ----------
+ * Vollbild-Schalter, Ton an/aus und die Farbwahl. */
+@object GenInteractionClass SFOptMenu = {
+    GI_visMoniker = 'O', "Optionen";
+    GI_comp = @SFFullGroup, @SFSoundGroup, @SFColorGroup;
+    GII_visibility = GIV_POPUP;
+}
+
+@object GenInteractionClass SFFullGroup = {
+    GI_comp = @SFFullTrigger;
+    GII_visibility = GIV_SUB_GROUP;
+}
+
+/* Vollbild: Hauptfenster maximieren bzw. zurueck (auch F11). */
+@object GenTriggerClass SFFullTrigger = {
+    GI_visMoniker = 'V', "Vollbild ein/aus (F11)";
+    GTI_destination = @SFField;
+    GTI_actionMsg = MSG_SF_FULLSCREEN;
+}
+
+/* Ton an/aus als Schaltergruppe mit einem Schalter (Kennung 1, anfangs
+ * gesetzt). Ziel ist der Prozess, weil die Klang-Handles in dessen
+ * Thread leben; er bekommt MSG_SF_SET_SOUND mit den gesetzten
+ * Schaltern. */
+@object GenBooleanGroupClass SFSoundGroup = {
+    GI_comp = @SFSoundBool;
+    GBGI_selectedBooleans = 1;
+    GBGI_destination = process;
+    GBGI_applyMsg = MSG_SF_SET_SOUND;
+}
+@object GenBooleanClass SFSoundBool = {
+    GI_visMoniker = 'T', "Ton an";
+    GBI_identifier = 1;
+}
+
+/* Farbwahl als Untergruppe mit zwei Eintraegen; Kennungen sind
+ * COL_16/COL_RGB. Vorauswahl ist Echtfarben, der Prozess stellt sie
+ * beim Start auf den gemerkten bzw. erkannten Modus um. */
+@object GenInteractionClass SFColorGroup = {
+    GI_comp = @SFColorList;
+    GII_visibility = GIV_SUB_GROUP;
+}
+@object GenItemGroupClass SFColorList = {
+    GI_comp = @SFCol16, @SFColRGB;
+    GIGI_selection = COL_RGB;
+    GIGI_destination = @SFField;
+    GIGI_applyMsg = MSG_SF_SET_COLORS;
+}
+@object GenItemClass SFCol16 = {
+    GI_visMoniker = 'F', "16 Farben";
+    GII_identifier = COL_16;
+}
+@object GenItemClass SFColRGB = {
+    GI_visMoniker = 'E', "Echtfarben (RGB)";
+    GII_identifier = COL_RGB;
+}
+
+/* ---------- Spielfeld ----------
+ * Die Ansicht waechst mit dem Fenster (HINT_EXPAND_...), der Inhalt ist
+ * immer genau so gross wie sie. Sie kann den Tastatur-Fokus bekommen
+ * und reicht alle Tasten weiter (GVA_SEND_ALL_KBD_CHARS, auch Pfeile
+ * und F-Tasten); HINT_DEFAULT_FOCUS/TARGET machen sie zum Anfangsziel.
+ * Anfangsgroesse drei Viertel der Bildschirmbreite und -hoehe.
+ * Hintergrund braun wie das Holz, damit beim Vergroessern nichts
+ * aufblitzt. */
+@object GenViewClass SFView = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GVI_content = @SFContent;
+    GVI_attrs = @default | GVA_FOCUSABLE | GVA_SEND_ALL_KBD_CHARS;
+    GVI_color = { C_BROWN, 0, 0, 0 };
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_INITIAL_SIZE = { SST_PCT_OF_FIELD_WIDTH | PCT_75,
+                          SST_PCT_OF_FIELD_HEIGHT | PCT_75, 0 };
+    HINT_MINIMUM_SIZE = { SST_PIXELS | VIEW_WMIN, SST_PIXELS | VIEW_HMIN, 0 };
+    HINT_DEFAULT_FOCUS;
+    HINT_DEFAULT_TARGET;
+}
+
+@end Interface;
+
+/* Der Inhalt der Ansicht: so breit und hoch wie die Ansicht
+ * (VCNA_SAME_WIDTH/HEIGHT_AS_VIEW), mit dem Spielfeld als einzigem
+ * Kind. Das Spielfeld hat keine eigenen Felder; sein Zustand steht in
+ * den globalen Variablen unten und in slogic.h. */
+@start Content;
+
+@object SFContentClass SFContent = {
+    VCI_comp = @SFField;
+    VCNI_view = SFView;
+    VCNI_attrs = @default | VCNA_SAME_WIDTH_AS_VIEW | VCNA_SAME_HEIGHT_AS_VIEW;
+}
+
+@object SFFieldClass SFField = {
+}
+
+@end Content;
+
+/***********************************************************************
+ *              Zustand
+ ***********************************************************************/
+
+/* Optionen: Farbmodus und Ton (beide in der GEOS.INI gemerkt). */
+static byte    sRgb = 1;
+static byte    sSound = 1;
+
+/* Ablauf eines Wurfs: sPhase (PH_...), sSteps zaehlt die Sandschritte
+ * eines Fallens (Sicherheitsgrenze MAXSTEP), sFlashOn/sFlashN/sFlashWait
+ * steuern das Blinken, sGameRecord merkt, ob dieses Spiel einen neuen
+ * Rekord gebracht hat (fuer Anzeige, Klang und das Speichern). */
+static byte    sPhase = PH_IDLE;
+static word    sSteps;
+static Boolean sFlashOn;
+static byte    sFlashN;
+static byte    sFlashWait;
+static Boolean sGameRecord;
+
+/* Timer fuer die Wurf-Schritte: sTimerPending sagt, ob schon ein
+ * MSG_SF_TICK unterwegs ist (damit nie zwei laufen), sTimer/sTimerId
+ * identifizieren ihn zum Anhalten beim Beenden. */
+static Boolean sTimerPending;
+static TimerHandle sTimer;
+static word    sTimerId;
+
+/* Maus: sDragging = Form wird mit gedrueckter Taste gezogen (die Maus
+ * ist dann festgehalten, MSG_VIS_GRAB_MOUSE). */
+static Boolean sDragging;
+
+/* Groesse der Ansicht und daraus berechnete Aufteilung (Layout):
+ * g = Korngroesse, lg = Dicke der roten Linie, boardW/boardH = Feld in
+ * Punkten (die Linie liegt zwischen Zeile RL-1 und RL und schiebt die
+ * Zeilen darunter um lg nach unten), bx0/by0 = linke obere Ecke des
+ * Felds, px/py = linke obere Ecke der Tafel, sy0 = oberster
+ * Ablageplatz, ssz = Kantenlaenge eines Platzes, tg = Korngroesse der
+ * Formen in der Ablage. sLaid sagt, ob schon gerechnet wurde. */
+static sword   W = VIEW_W0, H = VIEW_H0;
+static sword   g = 4, lg = 2, boardW, boardH, bx0, by0, px, py, sy0, ssz, tg;
+static Boolean sLaid;
+
+/* Zuletzt gezeichneter Wert jeder Zelle; RenderDiff malt nur Zellen,
+ * die sich davon unterscheiden. */
+static byte    shown[GH][GW];
+
+/* Aktueller Grafikzustand (GState: Farben, Schrift, Verschiebung fuer
+ * alle Gr...-Aufrufe). Er kommt von GEOS mit MSG_VIS_DRAW oder wird zum
+ * direkten Zeichnen selbst erzeugt (BeginDirect). orgX/orgY ist die
+ * linke obere Ecke des Spielfelds im Fenster. */
+static GStateHandle curGs;
+static sword   orgX, orgY;
+
+/* Klang-Handles, eines je Klangnummer (NullHandle = nicht angelegt).
+ * Sie gehoeren dem Prozess-Thread, darum spielt nur er sie ab. */
+static MemHandle hSnd[NUM_SND];
+
+/* Zeiger auf einen Ressourcen-Chunk (Text oder Farbtabelle). Das geht
+ * nur, weil der Block StringsUI beim Start mit MemLock festgehalten
+ * wird; ohne Sperre koennte GEOS ihn verschieben. */
+#define STR(o)      ((char *) LMemDeref(o))
+#define CT(c, k)    (((byte *) LMemDeref(@ColTab))[(c) * 4 + (k)])
+
+/***********************************************************************
+ *              Klang
+ ***********************************************************************/
+
+/* Die Klaenge als kleine Notenfolgen: ChangeEnvelope waehlt das
+ * Instrument, VoiceOn/VoiceOff schalten einen Ton, DeltaTick(n) wartet
+ * n Klang-Ticks, Rest ist eine Pause, GE_END_OF_SONG beendet die Folge.
+ * Reihenfolge wie SND_...: Form faellt, Farbe weg, Spiel vorbei,
+ * Spiel vorbei mit Rekord. */
+static const word sndDrop[] = {
+    ChangeEnvelope(0, IP_WOODBLOCK, IT_STANDARD_TABLE),
+    VoiceOn(0, LOW_A, DYNAMIC_MF), DeltaTick(3), VoiceOff(0),
+    VoiceOn(0, LOW_E, DYNAMIC_MF), DeltaTick(4), VoiceOff(0),
+    General(GE_END_OF_SONG)
+};
+static const word sndClear[] = {
+    ChangeEnvelope(0, IP_TINKLE_BELL, IT_STANDARD_TABLE),
+    VoiceOn(0, HIGH_C, DYNAMIC_F), DeltaTick(4), VoiceOff(0),
+    VoiceOn(0, HIGH_E, DYNAMIC_F), DeltaTick(4), VoiceOff(0),
+    VoiceOn(0, HIGH_G, DYNAMIC_F), DeltaTick(4), VoiceOff(0),
+    VoiceOn(0, HIGH_C * 2, DYNAMIC_F), DeltaTick(10), VoiceOff(0),
+    General(GE_END_OF_SONG)
+};
+static const word sndOver[] = {
+    ChangeEnvelope(0, IP_LEAD_SQUARE, IT_STANDARD_TABLE),
+    VoiceOn(0, MIDDLE_E, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, MIDDLE_C, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, LOW_A, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, LOW_E, DYNAMIC_F), DeltaTick(16), VoiceOff(0),
+    General(GE_END_OF_SONG)
+};
+static const word sndRecord[] = {
+    ChangeEnvelope(0, IP_LEAD_SQUARE, IT_STANDARD_TABLE),
+    VoiceOn(0, MIDDLE_C, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, MIDDLE_E, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, MIDDLE_G, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, HIGH_C, DYNAMIC_F), DeltaTick(10), VoiceOff(0),
+    Rest(4),
+    VoiceOn(0, MIDDLE_G, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, HIGH_C, DYNAMIC_F), DeltaTick(24), VoiceOff(0),
+    General(GE_END_OF_SONG)
+};
+
+/* Tabelle von Klangnummer auf Notenfolge, fuer SoundInit. */
+static const word * const sndTab[NUM_SND] = {
+    sndDrop, sndClear, sndOver, sndRecord
+};
+
+/* Alle Klaenge beim System anmelden und die Handles in hSnd merken.
+ * Schlaegt eine Anmeldung fehl (z. B. kein Klanggeraet), bleibt
+ * NullHandle stehen und dieser Klang bleibt stumm. */
+static void
+SoundInit(void)
+{
+    word i;
+    for (i = 0; i < NUM_SND; i++) {
+        if (SoundAllocMusic(sndTab[i], 1, &hSnd[i]) != SOUND_ERROR_NO_ERRORS) {
+            hSnd[i] = NullHandle;
+        }
+    }
+}
+
+/* Beim Beenden alle angemeldeten Klaenge stoppen und freigeben. */
+static void
+SoundExit(void)
+{
+    word i;
+    for (i = 0; i < NUM_SND; i++) {
+        if (hSnd[i]) {
+            SoundStopMusic(hSnd[i]);
+            SoundFreeMusic(hSnd[i]);
+            hSnd[i] = NullHandle;
+        }
+    }
+}
+
+/* Einen Klang abspielen, wenn Ton an ist und ein Handle da ist. Vorher
+ * werden alle Klaenge gestoppt, damit sich nie zwei ueberlagern.
+ * SP_GAME ist die Prioritaet, 8 die Lautstaerke (wie in GeoSand),
+ * EOSF_UNLOCK gibt den Speicher nach dem Abspielen wieder frei. */
+static void
+PlaySnd(word snd)
+{
+    word i;
+    if (!sSound || snd >= NUM_SND || !hSnd[snd]) return;
+    for (i = 0; i < NUM_SND; i++) {
+        if (hSnd[i]) SoundStopMusic(hSnd[i]);
+    }
+    SoundPlayMusic(hSnd[snd], SP_GAME, 8, EOSF_UNLOCK);
+}
+
+/***********************************************************************
+ *              Prozess: Start, Ende, Einstellungen
+ ***********************************************************************/
+
+/* Rekord in die GEOS.INI schreiben (als 4 Byte, weil er ueber 65535
+ * gehen kann) und festschreiben. */
+static void
+SaveBest(void)
+{
+    InitFileWriteData(INI_CAT, "Rekord", &gBest, sizeof(gBest));
+    InitFileCommit();
+}
+
+/* Programmstart. Liest Rekord und Einstellungen aus der GEOS.INI,
+ * meldet die Klaenge an, laesst die Oberklasse das Fenster oeffnen
+ * (@callsuper) und stellt dann Menues, Farbmodus und Vollbild ein.
+ * Das erste Spiel startet das Spielfeld selbst, sobald es sichtbar ist
+ * (MSG_VIS_OPEN). */
+@method SFProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
+{
+    DisplayScheme ds;
+    byte          dc;
+    word          w, n;
+    dword         best;
+    Boolean       colKnown, full = FALSE;
+
+    /* Texte und Farbtabelle fuer die ganze Laufzeit festhalten. */
+    MemLock(OptrToHandle(@StrTitle));
+    /* Einstellungen lesen; Rueckgabe FALSE heisst gefunden. Fehlt ein
+     * Eintrag, bleibt der Vorgabewert stehen. */
+    if (!InitFileReadDataBuffer(INI_CAT, "Rekord", &best, sizeof(best), &n) &&
+        n == sizeof(best)) gBest = best;
+    if (!InitFileReadInteger(INI_CAT, "Ton", &w)) sSound = (w != 0);
+    if (!InitFileReadInteger(INI_CAT, "Vollbild", &w)) full = (w != 0);
+    colKnown = !InitFileReadInteger(INI_CAT, "Farben", &w);
+    if (colKnown) sRgb = (w != 0);
+    SoundInit();
+
+    @callsuper();
+
+    /* Farbmodus: War keiner gemerkt, entscheidet die Anzeige. Nur
+     * 8-Bit-Farbe, 8-Bit-Grau oder Echtfarben duerfen RGB; alles andere
+     * (z. B. VGA mit 16 Farben) faellt auf COL_16 zurueck. Danach die
+     * Menue-Haken auf die wirklichen Werte stellen. */
+    if (!colKnown) {
+        @call SFApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
+        dc = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
+        if (dc != DC_COLOR_8 && dc != DC_GRAY_8 && dc != DC_CF_RGB) sRgb = 0;
+    }
+    @call SFColorList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(
+                                    sRgb ? COL_RGB : COL_16, FALSE);
+    @call SFSoundGroup::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(sSound ? 1 : 0, 0);
+    if (full) @call SFPrimary::MSG_GEN_DISPLAY_SET_MAXIMIZED();
+}
+
+/* Programmende: Timer anhalten, Klaenge freigeben, Rekord, Optionen und
+ * Vollbild in die GEOS.INI schreiben und festschreiben, gesperrten
+ * Block freigeben und das Schliessen der Oberklasse ueberlassen. */
+@method SFProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
+{
+    if (sTimerPending) {
+        TimerStop(sTimer, sTimerId);
+        sTimerPending = FALSE;
+    }
+    SoundExit();
+    InitFileWriteData(INI_CAT, "Rekord", &gBest, sizeof(gBest));
+    InitFileWriteInteger(INI_CAT, "Ton", sSound);
+    InitFileWriteInteger(INI_CAT, "Farben", sRgb);
+    InitFileWriteInteger(INI_CAT, "Vollbild",
+                         @call SFPrimary::MSG_GEN_DISPLAY_GET_MAXIMIZED() ? 1 : 0);
+    InitFileCommit();
+    MemUnlock(OptrToHandle(@StrTitle));
+    return @callsuper();
+}
+
+/* Klangwunsch vom Spielfeld: hier im Prozess-Thread abspielen, weil
+ * die Handles hier angelegt wurden. */
+@method SFProcessClass, MSG_SF_SOUND
+{
+    PlaySnd(snd);
+}
+
+/* Ton-Schalter aus dem Optionen-Menue: Bit 0 ist der einzige Schalter. */
+@method SFProcessClass, MSG_SF_SET_SOUND
+{
+    sSound = (selectedBooleans & 1) ? 1 : 0;
+}
+
+/***********************************************************************
+ *              Aufteilung
+ ***********************************************************************/
+
+/* Neue Groesse der Ansicht uebernehmen (zu kleine Werte, wie sie beim
+ * Oeffnen vorkommen koennen, werden ignoriert). */
+static void
+TakeSize(sword w, sword h)
+{
+    if (w > 40 && h > 40) {
+        W = w;
+        H = h;
+    }
+}
+
+/* Korngroesse und Lage von Feld und Tafel aus der Fenstergroesse
+ * rechnen, wie in der GeoWorks-1-Fassung: das Feld so hoch wie moeglich,
+ * rechts daneben die Tafel mit PW Punkten, beides zusammen mittig. */
+static void
+Layout(void)
+{
+    sword gh, gw;
+
+    /* Korngroesse: was in Hoehe und Breite passt, mindestens 1 */
+    gh = (H - 2 * MARG - 2 * FR - 2) / GH;
+    gw = (W - PW - 3 * MARG - 2 * FR) / GW;
+    g = (gw < gh) ? gw : gh;
+    if (g < 1) g = 1;
+    lg = g / 4 + 1;                     /* rote Linie: g/4 + 1 Punkte */
+    boardW = g * GW;
+    boardH = g * GH + lg;
+    /* waagerecht: Feld, Rahmen, Rand, Tafel zusammen mittig */
+    bx0 = (W - boardW - 2 * FR - MARG - PW) / 2;
+    if (bx0 < MARG) bx0 = MARG;
+    bx0 += FR;
+    px = bx0 + boardW + FR + MARG;
+    /* senkrecht: Feld mittig, die Tafel beginnt auf Hoehe des Rahmens */
+    by0 = (H - boardH) / 2;
+    if (by0 < MARG + FR) by0 = MARG + FR;
+    py = by0 - FR;
+    /* Ablage: drei quadratische Plaetze unter den Zahlen, darunter die
+     * Hinweise; die Plaetze teilen sich die Hoehe bis zum Feldende. */
+    sy0 = py + SLOT_Y;
+    ssz = (by0 + boardH + FR - sy0 - HINT_H - 2 * SGAP) / 3;
+    if (ssz > PW - 10) ssz = PW - 10;
+    if (ssz < 4 * BS + 6) ssz = 4 * BS + 6;
+    tg = (ssz - 6) / (4 * BS);          /* breiteste Form: 4 Bloecke */
+    if (tg < 1) tg = 1;
+    sLaid = TRUE;
+}
+
+/***********************************************************************
+ *              Zeichnen
+ ***********************************************************************/
+
+/* Alle Zeichenfunktionen kommen in ein eigenes Codesegment DrawCode;
+ * das #pragma ohne Namen am Ende des Abschnitts stellt das normale
+ * Segment wieder her. */
+#pragma code_seg("DrawCode")
+
+/* Farbe c aus ColTab im aktuellen GState setzen; what waehlt Flaeche
+ * (0) oder Text (1). In Echtfarben die RGB-Werte, sonst der Index der
+ * 16 Standardfarben. */
+static void
+SetCol(byte c, word what)
+{
+    if (sRgb) {
+        if (what == 0) GrSetAreaColor(curGs, CF_RGB, CT(c, 1), CT(c, 2), CT(c, 3));
+        else GrSetTextColor(curGs, CF_RGB, CT(c, 1), CT(c, 2), CT(c, 3));
+    } else {
+        if (what == 0) GrSetAreaColor(curGs, CF_INDEX, CT(c, 0), 0, 0);
+        else GrSetTextColor(curGs, CF_INDEX, CT(c, 0), 0, 0);
+    }
+}
+
+/* Kurzformen fuer Flaechen- und Textfarbe. */
+#define GArea(c)    SetCol((c), 0)
+#define GText(c)    SetCol((c), 1)
+
+/* Rechteck links/oben bis rechts/unten (rechts/unten nicht mehr
+ * dabei) in der Flaechenfarbe fuellen. Leere Rechtecke werden
+ * uebergangen. */
+static void
+Fill(sword l, sword t, sword r, sword b)
+{
+    if (r > l && b > t) GrFillRect(curGs, l, t, r, b);
+}
+
+/* Schrift fuer Titel und Zahlen: URW Sans, fett oder normal. */
+static void
+Font(word size, Boolean bold)
+{
+    GrSetFont(curGs, FID_DTC_URW_SANS, MakeWWFixed(size));
+    if (bold) GrSetTextStyle(curGs, TS_BOLD, 0);
+    else GrSetTextStyle(curGs, 0, TS_BOLD);
+}
+
+/* Beschriftungen und Hinweise in der GEOS-Systemschrift Berkeley (wie
+ * bei BlockOut gewuenscht). */
+static void
+BFont(word size)
+{
+    GrSetFont(curGs, FID_BERKELEY, MakeWWFixed(size));
+    GrSetTextStyle(curGs, 0, TS_BOLD);
+}
+
+/* Zahl v als Dezimaltext an buf anhaengen (buf ist nullterminiert);
+ * Rueckgabe ist die neue Laenge. */
+static word
+AddNum(char *buf, dword v)
+{
+    char t[12];
+    word n = 0, len = strlen(buf);
+    do {
+        t[n++] = (char) ('0' + (byte) (v % 10));
+        v /= 10;
+    } while (v);
+    while (n) buf[len++] = t[--n];
+    buf[len] = 0;
+    return len;
+}
+
+/* Das n-te Feld einer Liste mit | als Trenner (so stehen die Hinweise
+ * in StrHints). Zeiger auf den Anfang und Laenge in len; ist das Feld
+ * nicht da, kommt die Laenge 0 zurueck. */
+static const char *
+Field(const char *s, word n, word *len)
+{
+    while (n && *s) {
+        if (*s++ == '|') n--;
+    }
+    *len = 0;
+    if (n) return s;
+    while (s[*len] && s[*len] != '|') (*len)++;
+    return s;
+}
+
+/* ---------- Feld ---------- */
+
+/* Obere Kante der Kornzeile y auf dem Bildschirm: die Zeilen unter der
+ * roten Linie liegen um lg tiefer. */
+static sword
+RowY(sword y)
+{
+    return by0 + y * g + ((y >= RL) ? lg : 0);
+}
+
+/* Was in der Zelle y/x zu sehen ist: liegender Sand, sonst ueber der
+ * Linie die gewaehlte Form; blinkende Koerner weiss. In 16 Farben gibt
+ * es keine dunklen Koerner (Bit 3 wird weggelassen). */
+static byte
+CellDisp(sword y, sword x)
+{
+    byte v = gGrid[y][x];
+    if (!v && y < RL) v = gOvl[y][x];
+    if ((v & C_MARK) && sFlashOn) return C_FLASH;
+    return (byte) (v & (sRgb ? (C_COLOR | C_DARK) : C_COLOR));
+}
+
+/* Alle Zellen malen, deren Wert sich gegenueber shown geaendert hat.
+ * Gleichfarbige Nachbarn einer Zeile werden zu einem Rechteck
+ * zusammengefasst, damit es auch bei grossem Feld schnell geht. */
+static void
+RenderDiff(void)
+{
+    sword y, x, x0, top;
+    byte  v;
+
+    for (y = 0; y < GH; y++) {
+        top = RowY(y);
+        x = 0;
+        while (x < GW) {
+            v = CellDisp(y, x);
+            if (v == shown[y][x]) {
+                x++;
+                continue;
+            }
+            /* Lauf gleicher Farbe ab hier verlaengern */
+            x0 = x;
+            do {
+                shown[y][x] = v;
+                x++;
+            } while (x < GW && CellDisp(y, x) == v);
+            GArea(v);
+            Fill(bx0 + x0 * g, top, bx0 + x * g, top + g);
+        }
+    }
+}
+
+/* Die rote Linie zwischen Zeile RL-1 und RL. */
+static void
+PaintLine(void)
+{
+    sword y = by0 + RL * g;
+    GArea(CL_LINE);
+    Fill(bx0, y, bx0 + boardW, y + lg);
+}
+
+/* ---------- Tafel ---------- */
+
+/* Eine Form in der Ablage malen: Platz i, Korngroesse tg, mittig im
+ * Platz. Jeder Block ist ein Rechteck; in Echtfarben kommen die
+ * dunklen Koerner wie auf dem Feld darueber. */
+static void
+PaintPiece(byte i, sword sx, sword sy)
+{
+    const Shape *s = &shapes[tShape[i]];
+    sword bp = BS * tg, tx, ty, x, y;
+    byte  k, r, c, col = tColor[i];
+
+    tx = sx + (ssz - s->w * bp) / 2;
+    ty = sy + (ssz - s->h * bp) / 2;
+    for (k = 0; k < s->n; k++) {
+        x = tx + s->b[k][0] * bp;
+        y = ty + s->b[k][1] * bp;
+        GArea(col);
+        Fill(x, y, x + bp, y + bp);
+        if (!sRgb) continue;
+        GArea((byte) (col | C_DARK));
+        for (r = 0; r < BS; r++) {
+            for (c = 0; c < BS; c++) {
+                if (GrainValue(col, r, c, k) & C_DARK) {
+                    Fill(x + c * tg, y + r * tg, x + (c + 1) * tg, y + (r + 1) * tg);
+                }
+            }
+        }
+    }
+}
+
+/* Ablageplatz i: Quadrat, der gewaehlte heller mit weissem Rand, darin
+ * die Form, solange sie noch nicht geworfen ist. */
+static void
+PaintSlot(byte i)
+{
+    sword y = sy0 + i * (ssz + SGAP);
+
+    if (i == gSel && !gOver) {
+        GArea(CL_WHITE);
+        Fill(px, y, px + ssz, y + ssz);
+        GArea(CL_SEL);
+        Fill(px + 2, y + 2, px + ssz - 2, y + ssz - 2);
+    } else {
+        GArea(CL_SLOT);
+        Fill(px, y, px + ssz, y + ssz);
+    }
+    if (!tUsed[i]) PaintPiece(i, px, y);
+}
+
+/* Die Tafel rechts: Titel, Punkte, Rekord, Stufe, Zeile fuer den
+ * letzten Wurf bzw. "Spiel vorbei", die Ablage und die Hinweise. Vorher
+ * wird die ganze Flaeche rechts vom Feld mit Holz gefuellt. */
+static void
+PaintPanel(void)
+{
+    char        buf[48];
+    word        n, i, len, k;
+    const char *s, *p;
+    sword       y;
+
+    GArea(CL_WOOD);
+    Fill(px - MARG / 2, 0, W, H);
+    /* Titel */
+    Font(20, TRUE);
+    GText(CL_TITLE);
+    s = STR(@StrTitle);
+    GrDrawText(curGs, px, py - 2, s, strlen(s));
+    /* Punkte, Rekord, Stufe */
+    BFont(12);
+    GText(CL_TEXT);
+    strcpy(buf, STR(@StrScore));
+    n = AddNum(buf, gScore);
+    GrDrawText(curGs, px, py + 28, buf, n);
+    strcpy(buf, STR(@StrBest));
+    n = AddNum(buf, gBest);
+    GrDrawText(curGs, px, py + 46, buf, n);
+    strcpy(buf, STR(@StrStufe));
+    AddNum(buf, gStufe);
+    strcat(buf, " - ");
+    AddNum(buf, gNcol);
+    strcat(buf, STR(@StrColours));
+    GrDrawText(curGs, px, py + 64, buf, strlen(buf));
+    /* Zustand: Spiel vorbei (ggf. mit neuem Rekord) oder der letzte
+     * Wurf mit seiner Kette */
+    if (gOver) {
+        GText(CL_TITLE);
+        strcpy(buf, STR(@StrOver));
+        if (sGameRecord) {
+            strcat(buf, " ");
+            strcat(buf, STR(@StrNewBest));
+        }
+        GrDrawText(curGs, px, py + 82, buf, strlen(buf));
+    } else if (gGain) {
+        /* gChain ist die laufende Runde; nach dem Wurf steht sie schon
+         * eins weiter. Ab zwei Runden steht die Kette dabei. */
+        k = (sPhase == PH_IDLE) ? gChain - 1 : gChain;
+        strcpy(buf, STR(@StrGain));
+        AddNum(buf, gGain);
+        if (k >= 2) {
+            strcat(buf, STR(@StrChain));
+            AddNum(buf, k);
+        }
+        GrDrawText(curGs, px, py + 82, buf, strlen(buf));
+    }
+    /* Ablage */
+    for (i = 0; i < NSLOT; i++) PaintSlot((byte) i);
+    /* Hinweise unter der Ablage */
+    BFont(10);
+    GText(CL_TEXT);
+    p = gOver ? STR(@StrHintsOver) : STR(@StrHints);
+    y = sy0 + 3 * (ssz + SGAP) + 2;
+    for (i = 0; ; i++) {
+        s = Field(p, i, &len);
+        if (!len) break;
+        GrDrawText(curGs, px, y, s, len);
+        y += HINT_LH;
+    }
+}
+
+/* Das ganze Spielfeld: Holz, Rahmen, leeres Feld, rote Linie, alle
+ * Koerner (shown wird auf "leer" gesetzt, damit RenderDiff jedes Korn
+ * malt) und die Tafel. */
+static void
+PaintAll(void)
+{
+    GArea(CL_WOOD);
+    Fill(0, 0, W, H);
+    GArea(CL_FRAME);
+    Fill(bx0 - FR, by0 - FR, bx0 + boardW + FR, by0 + boardH + FR);
+    GArea(CL_BOARD);
+    Fill(bx0, by0, bx0 + boardW, by0 + boardH);
+    PaintLine();
+    memset(shown, 0, sizeof(shown));
+    RenderDiff();
+    PaintPanel();
+}
+
+/* Direktes Zeichnen ausserhalb von MSG_VIS_DRAW vorbereiten: eigenen
+ * GState fuer das Spielfeld anfordern und um orgX/orgY verschieben,
+ * damit dieselben Koordinaten gelten. FALSE, wenn es (noch) kein
+ * Fenster gibt; dann darf nicht gezeichnet werden. */
+static Boolean
+BeginDirect(void)
+{
+    if (!sLaid) return FALSE;
+    curGs = @call SFField::MSG_VIS_VUP_CREATE_GSTATE();
+    if (!curGs) return FALSE;
+    GrApplyTranslation(curGs, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    return TRUE;
+}
+
+/* Gegenstueck zu BeginDirect: GState zerstoeren. */
+static void
+EndDirect(void)
+{
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+/* Ein Bild der Animation: nur die geaenderten Koerner. */
+static void
+Frame(void)
+{
+    if (BeginDirect()) {
+        RenderDiff();
+        EndDirect();
+    }
+}
+
+/* Koerner und Tafel neu, etwa nach der Wahl einer anderen Form. */
+static void
+FrameAndPanel(void)
+{
+    if (BeginDirect()) {
+        RenderDiff();
+        PaintPanel();
+        EndDirect();
+    }
+}
+
+/* Alles neu malen (neues Spiel, andere Farben). */
+static void
+RedrawAll(void)
+{
+    if (BeginDirect()) {
+        PaintAll();
+        EndDirect();
+    }
+}
+
+#pragma code_seg()
+
+/***********************************************************************
+ *              Ablauf
+ ***********************************************************************/
+
+/* Einen einmaligen Timer stellen, der nach einem Timer-Schlag (1/60 s)
+ * MSG_SF_TICK ans Spielfeld schickt. Laeuft schon einer, passiert
+ * nichts, damit sich keine Timer stapeln. */
+static void
+ArmTimer(void)
+{
+    if (!sTimerPending) {
+        sTimerPending = TRUE;
+        sTimer = TimerStart(TIMER_EVENT_ONE_SHOT, @SFField, 1,
+                            MSG_SF_TICK, 0, &sTimerId);
+    }
+}
+
+/* Klangnummer an den Prozess schicken (@send, ohne Warten). */
+static void
+Snd(word snd)
+{
+    @send process::MSG_SF_SOUND(snd);
+}
+
+/* Neues Spiel: Zufall aus der Timeruhr (ungerade, damit nie 0), Feld
+ * leeren, neue Ablage, alles neu malen. Ein laufender Wurf wird
+ * abgebrochen; ein noch wartender Timer-Schlag tut dann nichts mehr. */
+static void
+StartGame(void)
+{
+    if (sDragging) {
+        sDragging = FALSE;
+        @call SFField::MSG_VIS_RELEASE_MOUSE();
+    }
+    gRand = (word) TimerGetCount() | 1;
+    NewGame();
+    sPhase = PH_IDLE;
+    sFlashOn = FALSE;
+    sGameRecord = FALSE;
+    RedrawAll();
+}
+
+/* Form werfen (Leertaste, Loslassen der Maus): sie faellt als Sand ins
+ * Feld, danach laeuft der Wurf ueber den Timer weiter. */
+static void
+Drop(void)
+{
+    if (sPhase != PH_IDLE || !DropPiece()) return;
+    Snd(SND_DROP);
+    sPhase = PH_FALL;
+    sSteps = 0;
+    FrameAndPanel();
+    ArmTimer();
+}
+
+/* Die gewaehlte Form zur Kornspalte col verschieben (Pfeiltasten) bzw.
+ * mittig unter col legen (Maus, center = TRUE) und neu zeigen, wenn
+ * sich etwas geaendert hat. */
+static void
+MovePiece(sword col, Boolean center)
+{
+    sword old = gPcol;
+    if (gSel == NO_SEL || gOver) return;
+    if (center) CenterOn(col);
+    else SetPcol(col);
+    if (gPcol != old) {
+        BuildOvl();
+        Frame();
+    }
+}
+
+/* Mausposition x in die Kornspalte darunter umrechnen (links vom Feld
+ * Spalte 0). */
+static sword
+ColAt(sword x)
+{
+    return (x < bx0) ? 0 : (x - bx0) / g;
+}
+
+/* Ablageplatz unter dem Punkt x/y oder NO_SEL. */
+static byte
+SlotAt(sword x, sword y)
+{
+    byte  i;
+    sword t;
+    if (x < px || x >= px + ssz) return NO_SEL;
+    for (i = 0; i < NSLOT; i++) {
+        t = sy0 + i * (ssz + SGAP);
+        if (y >= t && y < t + ssz) return i;
+    }
+    return NO_SEL;
+}
+
+/* Liegt x/y ueber dem Feld (oder dem Rahmen darum)? */
+static Boolean
+OverBoard(sword x, sword y)
+{
+    return x >= bx0 - FR && x < bx0 + boardW + FR &&
+           y >= 0 && y < by0 + boardH + FR;
+}
+
+/* Links von der Ablage (bis zur Mitte des Randes davor)? Dort laesst
+ * das Loslassen die Form fallen; ueber der Ablage bricht es ab. */
+static Boolean
+LeftOfTray(sword x)
+{
+    return x < px - MARG / 2;
+}
+
+/* Platz s waehlen und zeigen (Maus, Tasten 1 2 3). */
+static void
+Choose(byte s)
+{
+    if (sPhase != PH_IDLE) return;
+    if (ChooseSlot(s)) FrameAndPanel();
+}
+
+/* Ein Timer-Schlag waehrend eines Wurfs.
+ * PH_FALL: zwei Sandschritte, dann zeigen. Ruht der Sand, wird
+ *   abgeraeumt (Blinken beginnt) oder der Wurf ist zu Ende.
+ * PH_FLASH: weiss / normal im Wechsel, dreimal; danach verschwinden
+ *   die Koerner und der Sand darueber faellt (Kette). */
+static void
+Tick(void)
+{
+    word    c;
+    Boolean moved, rec;
+
+    if (sPhase == PH_FALL) {
+        moved = SandStep();
+        if (moved) {
+            SandStep();
+            sSteps += 2;
+        }
+        Frame();
+        if (moved && sSteps < MAXSTEP) {
+            ArmTimer();
+            return;
+        }
+        /* Sand ruht: gibt es eine Farbe von Wand zu Wand? */
+        c = FindClears();
+        if (c) {
+            AddGain((dword) c * gChain);
+            Snd(SND_CLEAR);
+            sPhase = PH_FLASH;
+            sFlashOn = TRUE;
+            sFlashN = 0;
+            sFlashWait = FLASH_ON;
+            FrameAndPanel();
+            ArmTimer();
+            return;
+        }
+        /* Wurf zu Ende: Spielende, Rekord, naechste Form */
+        rec = FinishDrop();
+        if (rec) sGameRecord = TRUE;
+        sPhase = PH_IDLE;
+        if (gOver) {
+            if (sGameRecord) SaveBest();
+            Snd(sGameRecord ? SND_RECORD : SND_OVER);
+        }
+        FrameAndPanel();
+        return;
+    }
+    if (sPhase == PH_FLASH) {
+        if (--sFlashWait) {
+            ArmTimer();
+            return;
+        }
+        if (sFlashOn) {
+            sFlashOn = FALSE;
+            sFlashN++;
+            sFlashWait = FLASH_OFF;
+        } else if (sFlashN >= FLASH_N) {
+            RemoveMarked();
+            gChain++;
+            sPhase = PH_FALL;
+            sSteps = 0;
+        } else {
+            sFlashOn = TRUE;
+            sFlashWait = FLASH_ON;
+        }
+        Frame();
+        ArmTimer();
+    }
+}
+
+/* Vollbild: Hauptfenster maximieren bzw. zurueck. */
+static void
+Fullscreen(void)
+{
+    if (@call SFPrimary::MSG_GEN_DISPLAY_GET_MAXIMIZED()) {
+        @call SFPrimary::MSG_GEN_DISPLAY_SET_NOT_MAXIMIZED();
+    } else {
+        @call SFPrimary::MSG_GEN_DISPLAY_SET_MAXIMIZED();
+    }
+}
+
+/***********************************************************************
+ *              Inhalt: Fenstergroesse und Tastatur
+ ***********************************************************************/
+
+/* Neue Ansichts-Groesse: Aufteilung neu rechnen und das Spielfeld als
+ * in Groesse und Bild ungueltig markieren (verzoegert ueber die UI-
+ * Warteschlange, damit GEOS erst die Groesse setzt). */
+static void
+NewSize(word w, word h)
+{
+    TakeSize((sword) w, (sword) h);
+    Layout();
+    @call SFField::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID | VOF_IMAGE_INVALID,
+                                        VUM_DELAYED_VIA_UI_QUEUE);
+}
+
+/* Ansicht geoeffnet: Groesse merken, Oberklasse arbeiten lassen, dann
+ * die Aufteilung anpassen. */
+@method SFContentClass, MSG_META_CONTENT_VIEW_WIN_OPENED
+{
+    TakeSize((sword) viewWidth, (sword) viewHeight);
+    @callsuper();
+    NewSize(viewWidth, viewHeight);
+}
+
+/* Fenster groesser/kleiner (auch Vollbild): wie beim Oeffnen, plus
+ * ganzes Neuzeichnen, weil sich alle Masse geaendert haben. */
+@method SFContentClass, MSG_META_CONTENT_VIEW_SIZE_CHANGED
+{
+    TakeSize((sword) viewWidth, (sword) viewHeight);
+    @callsuper();
+    NewSize(viewWidth, viewHeight);
+    @send self::MSG_SF_REDRAW();
+}
+
+/* Ganze Ansicht als ungueltig markieren, damit GEOS MSG_VIS_DRAW
+ * schickt. */
+@method SFContentClass, MSG_SF_REDRAW
+{
+    GStateHandle gs = @call SFField::MSG_VIS_VUP_CREATE_GSTATE();
+    if (!gs) return;
+    GrInvalRect(gs, 0, 0, W + orgX, H + orgY);
+    GrDestroyState(gs);
+}
+
+/* Taste am Inhalt: normale Tasten gehen synchron als MSG_SF_KEY ans
+ * Spielfeld. Zustandstasten (CF_STATE_KEY, z. B. Umschalt allein) und
+ * Alt-/Strg-Kombinationen (Menues, System) bleiben bei der Oberklasse.
+ * Die Umschalt-Tasten stehen im hohen Byte von flags. */
+@method SFContentClass, MSG_META_KBD_CHAR
+{
+    if (!(flags & CF_STATE_KEY) &&
+        !((flags >> 8) & (SS_LALT | SS_RALT | SS_LCTRL | SS_RCTRL))) {
+        @call SFField::MSG_SF_KEY(character, flags, state);
+        return;
+    }
+    @callsuper();
+}
+
+/***********************************************************************
+ *              Spielfeld
+ ***********************************************************************/
+
+/* Groesse des Spielfelds: immer die aktuelle Ansichts-Groesse. */
+@method SFFieldClass, MSG_VIS_RECALC_SIZE
+{
+    return MAKE_SIZE_DWORD(W, H);
+}
+
+/* Von GEOS gefordertes Neuzeichnen (Oeffnen, Vergroessern, aufgedeckt):
+ * Ecke des Spielfelds merken, GState verschieben, alles malen. */
+@method SFFieldClass, MSG_VIS_DRAW
+{
+    orgX = pself->VI_bounds.R_left;
+    orgY = pself->VI_bounds.R_top;
+    if (!sLaid) Layout();
+    curGs = gstate;
+    GrSaveState(gstate);
+    GrApplyTranslation(gstate, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    PaintAll();
+    GrRestoreState(gstate);
+    curGs = NullHandle;
+}
+
+/* Spielfeld ist sichtbar geworden: beim ersten Mal ein Spiel beginnen
+ * (ohne Zeichnen - MSG_VIS_DRAW folgt ohnehin) und Fokus und Ziel
+ * anfordern, damit Tasten gleich hier ankommen. */
+@method SFFieldClass, MSG_VIS_OPEN
+{
+    static Boolean started = FALSE;
+
+    @callsuper();
+    if (!started) {
+        started = TRUE;
+        gRand = (word) TimerGetCount() | 1;
+        NewGame();
+    }
+    @send SFField::MSG_SF_GRAB();
+}
+
+/* Hauptfenster nach vorn holen und der Ansicht Tastatur-Fokus und
+ * Nachrichten-Ziel geben. */
+@method SFFieldClass, MSG_SF_GRAB
+{
+    @call SFPrimary::MSG_GEN_BRING_TO_TOP();
+    @call SFView::MSG_META_GRAB_FOCUS_EXCL();
+    @call SFView::MSG_META_GRAB_TARGET_EXCL();
+}
+
+/* Menue "Neues Spiel". */
+@method SFFieldClass, MSG_SF_NEW_GAME
+{
+    StartGame();
+}
+
+/* Menue "Vollbild ein/aus". */
+@method SFFieldClass, MSG_SF_FULLSCREEN
+{
+    Fullscreen();
+}
+
+/* Farbmodus aus dem Menue (COL_16 oder COL_RGB): merken und alles neu
+ * malen. */
+@method SFFieldClass, MSG_SF_SET_COLORS
+{
+    sRgb = (selection == COL_RGB);
+    RedrawAll();
+}
+
+/* Timer-Schlag: der Timer ist verbraucht; den Wurf einen Schritt
+ * weiterfuehren (Tick stellt bei Bedarf den naechsten). */
+@method SFFieldClass, MSG_SF_TICK
+{
+    sTimerPending = FALSE;
+    Tick();
+}
+
+/* Taste vom Inhalt (character, flags, state wie von GEOS geliefert).
+ * Pfeil links/rechts schiebt die Form um 3 Koerner (auch mit
+ * Wiederholung), Pfeil hoch waehlt die naechste Form, Pfeil runter,
+ * Eingabe und Leertaste werfen (nach Spielende: neues Spiel), 1 2 3
+ * waehlen einen Platz, N und F2 starten neu, F1 oeffnet die Hilfe, F11
+ * schaltet Vollbild. Nicht behandelte Tasten gehen an den Inhalt
+ * zurueck, damit Menues und System sie noch sehen. */
+@method SFFieldClass, MSG_SF_KEY
+{
+    byte    lo = (byte) character;
+    Boolean ctrl = ((character >> 8) == CS_CONTROL);
+    Boolean first = (flags & CF_FIRST_PRESS) != 0;
+    Boolean rep = (flags & CF_REPEAT_PRESS) != 0;
+    sword   d = 0;
+
+    if (flags & CF_RELEASE) return;
+    if (ctrl) {
+        switch (lo) {
+        case VC_LEFT:  d = -3; break;
+        case VC_RIGHT: d = 3; break;
+        case VC_UP:
+            if (first && sPhase == PH_IDLE && NextSlot()) FrameAndPanel();
+            return;
+        case VC_DOWN:
+        case VC_ENTER:
+            if (!first) return;
+            if (gOver) StartGame();
+            else Drop();
+            return;
+        case VC_F1:
+            if (first) HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
+            return;
+        case VC_F2:
+            if (first) StartGame();
+            return;
+        case VC_F11:
+            if (first) Fullscreen();
+            return;
+        default:
+            @send SFContent::MSG_META_FUP_KBD_CHAR(character, flags, state);
+            return;
+        }
+        /* Pfeil links/rechts: ohne gewaehlte Form erst die erste freie */
+        if ((first || rep) && sPhase == PH_IDLE && !gOver) {
+            if (gSel == NO_SEL) Choose(FirstFree());
+            MovePiece(gPcol + d, FALSE);
+        }
+        return;
+    }
+    switch (lo) {
+    case ' ':
+        if (!first) return;
+        if (gOver) StartGame();
+        else Drop();
+        return;
+    case '1': case '2': case '3':
+        if (first) Choose((byte) (lo - '1'));
+        return;
+    case 'n': case 'N':
+        if (first) StartGame();
+        return;
+    }
+    @send SFContent::MSG_META_FUP_KBD_CHAR(character, flags, state);
+}
+
+/* Maustaste gedrueckt. Nach Spielende beginnt ein neues Spiel. Ein
+ * Klick auf eine Form der Ablage waehlt sie, ein Klick aufs Feld holt
+ * die gewaehlte Form unter die Maus; in beiden Faellen wird die Maus
+ * festgehalten, bis die Taste losgelassen wird (MSG_META_END_SELECT). */
+@method SFFieldClass, MSG_META_START_SELECT
+{
+    sword x, y;
+    byte  s;
+
+    orgX = pself->VI_bounds.R_left;
+    orgY = pself->VI_bounds.R_top;
+    retVal->flags = MRF_PROCESSED;
+    @send SFView::MSG_META_GRAB_FOCUS_EXCL();
+    if (sPhase != PH_IDLE || sDragging) return;
+    if (gOver) {
+        StartGame();
+        return;
+    }
+    x = (sword) xPosition - orgX;
+    y = (sword) yPosition - orgY;
+    s = SlotAt(x, y);
+    if (s != NO_SEL) {
+        Choose(s);
+        if (gSel != s) return;
+    } else {
+        if (gSel == NO_SEL || !OverBoard(x, y)) return;
+        MovePiece(ColAt(x), TRUE);
+    }
+    sDragging = TRUE;
+    @call self::MSG_VIS_GRAB_MOUSE();
+}
+
+/* Maus bewegt sich: beim Ziehen folgt die Form der Maus, solange diese
+ * links von der Ablage ist. */
+@method SFFieldClass, MSG_META_PTR
+{
+    sword x = (sword) xPosition - orgX;
+
+    retVal->flags = MRF_PROCESSED;
+    if (!sDragging) return;
+    if (LeftOfTray(x)) MovePiece(ColAt(x), TRUE);
+}
+
+/* Maustaste losgelassen: Maus freigeben. Links von der Ablage faellt
+ * die Form, ueber der Ablage bleibt sie nur gewaehlt (Abbruch). */
+@method SFFieldClass, MSG_META_END_SELECT
+{
+    sword x = (sword) xPosition - orgX;
+
+    retVal->flags = MRF_PROCESSED;
+    if (!sDragging) return;
+    sDragging = FALSE;
+    @call self::MSG_VIS_RELEASE_MOUSE();
+    if (LeftOfTray(x)) {
+        MovePiece(ColAt(x), TRUE);
+        Drop();
+    }
+}

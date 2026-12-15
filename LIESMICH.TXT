@@ -1,0 +1,42 @@
+SANDFALL 1.0 FöR FREEGEOS
+=========================
+
+Sand-Block-Spiel nach den Sand-Block-Spielen am iPhone - die
+FreeGEOS-Fassung von Sandfall 1.0 fÅr GeoWorks 1. Formen aus Sand fallen
+auf bunte Sandberge; eine Farbe, die von Wand zu Wand reicht,
+verschwindet. Kein Sand darf Åber der roten Linie liegen bleiben.
+
+INSTALLATION
+  sandfall.geo (oder sandfallec.geo, die FehlerprÅf-Version) in den
+  Ordner WORLD der FreeGEOS-Installation kopieren, FreeGEOS starten und
+  "Sandfall" îffnen.
+
+REGELN
+  Drei Formen liegen rechts in der Ablage; nach drei WÅrfen gibt es neue.
+  Jedes Korn fÑllt gerade nach unten oder rutscht schrÑg zur Seite.
+  Eine Farbe ohne LÅcke von der linken bis zur rechten Wand (Kîrner
+  berÅhren sich, auch Åber Eck) blinkt dreimal und verschwindet; der Sand
+  darÅber rutscht nach (Kette).
+  Bleibt Sand Åber der roten Linie, ist das Spiel vorbei.
+
+PUNKTE
+  6 je Block einer Form, 1 je verschwundenem Korn mal Runde der Kette.
+  Ab 10 000 Punkten kommt Orange dazu, ab 30 000 Lila.
+
+TASTEN
+  Form anklicken, ziehen, loslassen   wÑhlen und fallen lassen
+  1 2 3                               Form wÑhlen
+  Pfeil links / rechts                Form verschieben
+  Pfeil hoch                          nÑchste Form
+  Leertaste, Eingabe, Pfeil runter    fallen lassen
+  N, F2                               neues Spiel
+  F11                                 Vollbild ein/aus
+  F1                                  Hilfe
+
+MENöS
+  Spiel      Neues Spiel, Info Åber Sandfall, Beende Sandfall
+  Optionen   Vollbild, Ton an, 16 Farben / Echtfarben
+
+Rekord, Ton, Farben und Vollbild stehen in der GEOS.INI unter [Sandfall].
+
+2026 (c) by Mîllerjaner - Johannes Mîller, Syhra - Apache-2.0
