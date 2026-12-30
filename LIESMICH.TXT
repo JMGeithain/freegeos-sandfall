@@ -1,5 +1,11 @@
-SANDFALL 1.0 FöR FREEGEOS
+SANDFALL 1.0.3 FöR FREEGEOS
 =========================
+Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)
+
+NEU IN 1.0.3
+  Schraffur im Info-Fenster behoben: Dem Logo fehlte
+  die Endemarke GSEndString(). Sonst unverÑndert.
+  Von Johannes bestaetigt und hochgeladen.
 
 Sand-Block-Spiel nach den Sand-Block-Spielen am iPhone - die
 FreeGEOS-Fassung von Sandfall 1.0 fÅr GeoWorks 1. Formen aus Sand fallen
@@ -40,3 +46,7 @@ MENöS
 Rekord, Ton, Farben und Vollbild stehen in der GEOS.INI unter [Sandfall].
 
 2026 (c) by Mîllerjaner - Johannes Mîller, Syhra - Apache-2.0
+
+HILFE: SANDFH.000 (Sandfall Hilfe) aus fertig\ nach USERDATA\HELP kopieren, F1 oeffnet die Hilfe.
+
+NEU IN 1.0.1: F1 oeffnet die Hilfe ueber die Oberflaeche (kein eigener HelpSendHelpNotification-Aufruf mehr, der mit installierter Hilfedatei abstuerzen konnte).
