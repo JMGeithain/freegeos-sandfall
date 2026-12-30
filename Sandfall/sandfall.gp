@@ -1,6 +1,6 @@
 ##############################################################################
 #
-#  PROJEKT:   Sandfall 1.0 fuer FreeGEOS
+#  PROJEKT:   Sandfall 1.0.3 fuer FreeGEOS
 #  DATEI:     sandfall.gp  -  Geode-Parameter fuer den GLUE-Linker
 #
 ##############################################################################

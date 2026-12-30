@@ -1,5 +1,9 @@
 # Sandfall für FreeGEOS
 
+**Version 1.0.3 (30. Dezember 2026):** Ursache der Schraffur im Info-Fenster behoben: Der GString des Info-Logos fehlte die Endemarke `GSEndString()` (die Programmsymbole hatten sie schon). Nur diese eine Zeile im Logo plus Versionsnummer geändert, sonst unverändert. Die Zeile „Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)“ steht weiterhin im Info-Fenster. Von Johannes am 30. Dezember 2026 bestätigt („sandfall geht alles“) und hochgeladen.
+
+> **Version 1.0.2** (28. Dezember 2026): Info-Fenster um die Zeile „Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)“ ergänzt; sonst unverändert. Lokal, nichts hochgeladen.
+
 Sand-Block-Spiel nach dem Vorbild der Sand-Block-Spiele am iPhone – die
 FreeGEOS-Fassung von [Sandfall 1.0 für GeoWorks 1](https://github.com/JMGeithain/geoworks-1-sandfall),
 mit denselben Regeln. Formen aus einfarbigem Sand fallen auf bunte
@@ -107,3 +111,7 @@ Kennung `SFAL`, Hersteller-ID 16506.
 
 ---
 2026 © by Möllerjaner – Johannes Möller, Syhra · Apache-2.0
+
+## Echte GeoWrite-Hilfe (25. Dezember 2026)
+
+Aus `hilfe/HILFE-VORSCHLAG.TXT` wurde die compilierte Hilfedatei `fertig/SANDFH.000` („Sandfall Hilfe“) erzeugt (Berkeley-Systemschrift, Umlaute korrekt). Sie gehört nach `USERDATA\HELP`; F1 bzw. das Fragezeichen öffnet sie. Nur eine Sprachfassung mit demselben Langnamen darf dort liegen. Version 1.0.1 (25. Dezember 2026): F1 löst die Hilfe nicht mehr selbst per `HelpSendHelpNotification()` aus – diese Routine alloziert zuerst ihren Block (bewegliche Ressourcen können dabei wandern) und kopiert die Text-Literale erst danach über die alten Zeiger, was bei GeoWeihnacht 1.3 mit KR-09 abstürzte, sobald die Hilfedatei installiert war. F1 geht jetzt wie eine unbekannte Taste per `MSG_META_FUP_KBD_CHAR` an die Oberfläche, die die Hilfe über `ATTR_GEN_HELP_FILE` (Programmobjekt) und `ATTR_GEN_HELP_CONTEXT "TOC"` (Hauptfenster) öffnet – derselbe Weg wie der Fragezeichen-Knopf, kein Doppel-Öffnen. Nur lokal gebaut und in Basebox geprüft, noch nicht hochgeladen; Johannes' Retest steht aus.

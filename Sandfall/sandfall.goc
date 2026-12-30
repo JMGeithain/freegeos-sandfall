@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Sandfall 1.0 fuer FreeGEOS
+ *  PROJEKT:   Sandfall 1.0.3 fuer FreeGEOS
  *  DATEI:     sandfall.goc
  *
  *  Sand-Block-Spiel nach dem Vorbild der Sand-Block-Spiele am iPhone,
@@ -313,7 +313,7 @@
 @object GenInteractionClass SFAboutDialog = {
     GI_visMoniker = "Info \237ber Sandfall";
     GI_comp = @SFAboutLine1, @SFAboutLine2, @SFAboutLogoGlyph,
-              @SFAboutLine4, @SFAboutLine5, @SFAboutOK;
+              @SFAboutLine4, @SFAboutLine5, @SFAboutLine6, @SFAboutOK;
     GII_visibility = GIV_DIALOG;
     GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
@@ -321,10 +321,14 @@
     HINT_MINIMUM_SIZE = { SST_PIXELS | 220, 0, 0 };
 }
 @object GenGlyphClass SFAboutLine1 = { GI_visMoniker = "Sandfall"; }
-@object GenGlyphClass SFAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass SFAboutLine2 = { GI_visMoniker = "Version 1.0.3"; }
 @object GenGlyphClass SFAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
 @object GenGlyphClass SFAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
 @object GenGlyphClass SFAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
+/* KI-Hinweis (Johannes, 28.12.2026): Diese Zeile steht in
+ * allen seinen Info-Fenstern, damit sichtbar ist, dass das
+ * Programm mit Hilfe von KI erstellt wurde. */
+@object GenGlyphClass SFAboutLine6 = { GI_visMoniker = "Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)"; }
 @object GenTriggerClass SFAboutOK = {
     GI_visMoniker = @VMO_CANCEL, "OK";
     GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
@@ -1426,7 +1430,26 @@ NewSize(word w, word h)
             else Drop();
             return;
         case VC_F1:
-            if (first) HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
+            /* Hilfe NICHT selbst ausloesen (1.0.1): Bis 1.0 stand
+             * hier HelpSendHelpNotification() mit den Literalen
+             * "TOC" und HELP_FILE. Diese Routine alloziert zuerst
+             * ihren Benachrichtigungs-Block - dabei koennen
+             * bewegliche Ressourcen verschoben werden - und
+             * kopiert die Texte erst danach ueber die alten
+             * Zeiger; sie zeigen dann ins Leere (bei GeoWeihnacht
+             * 1.3 stuerzte F1 so mit KR-09 ab, sobald die
+             * Hilfedatei installiert war). Der Fragezeichen-Knopf
+             * ging immer, weil die Oberflaeche die Hilfe selbst
+             * oeffnet. Darum F1 jetzt wie eine unbekannte Taste
+             * nach oben weiterreichen (nur beim ersten Druck,
+             * nicht bei Wiederholung): Die Oberflaeche findet
+             * ueber ATTR_GEN_HELP_CONTEXT "TOC" am Hauptfenster
+             * und ATTR_GEN_HELP_FILE am Programmobjekt dieselbe
+             * Hilfe - ein Weg fuer F1 und Fragezeichen, kein
+             * Doppel-Oeffnen. */
+            if (first)
+                @send SFContent::MSG_META_FUP_KBD_CHAR(character,
+                                                      flags, state);
             return;
         case VC_F2:
             if (first) StartGame();

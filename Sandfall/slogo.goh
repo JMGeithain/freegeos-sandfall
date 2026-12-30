@@ -1,3 +1,11 @@
+/* GSEndString() am Ende der Logo-GString (30. Dezember 2026):
+ * Ohne diese Endemarke zeigte das Info-Fenster unter ISUI
+ * 1280x1024 ab dem zweiten Oeffnen Schraffur/Linien und blieb
+ * teils haengen (Minimal-App: ohne Endemarke Artefakte, mit
+ * Endemarke 5x pixelgleich sauber, Logo sichtbar und
+ * transparent). Die Programmsymbole hatten die Endemarke
+ * schon, nur das Info-Logo nicht. Kein Logo-Pixel und sonst
+ * nichts am Dialog geaendert. */
 /* Moellerjaner-Logo fuer das Info-Fenster (wie Rechner, Metronom, GeoSand, BlockOut) */
 @visMoniker MAboutLogo = {
     size = standard;
@@ -278,5 +286,6 @@
     0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77,
     0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77,
     0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77,
+        GSEndString()
     }
 }
